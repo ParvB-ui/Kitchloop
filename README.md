@@ -25,6 +25,19 @@ For an internet-facing service, configure HTTPS at the hosting edge, a managed P
 
 To publish, create a private Git repository for this project, push the reviewed source, connect it in Render, and create a Blueprint instance from `render.yaml`. Review the service and database charges Render displays before creating resources. The Blueprint specifies a paid web instance, paid managed database, and 1 GB receipt disk. Render provides an `onrender.com` address and managed TLS; a custom domain is optional. Its free web services sleep when idle and lose local file changes on restart or redeploy, and free PostgreSQL expires after 30 days, so free plans are only suitable for a temporary demo, not household records you need to keep.
 
+## Free CV demo on Vercel
+
+The root `index.py`, `pyproject.toml`, and `requirements.txt` configure Vercel's Python runtime to serve the FastAPI API and the built Vite client from one same-origin project. Import the private `ParvB-ui/Kitchloop` repository into Vercel, use the Hobby plan, and set these Production environment variables before deploying:
+
+- `APP_ENV=production`
+- `DEMO_MODE=false` (also defaults to off in production)
+- `DATABASE_URL` set to a persistent PostgreSQL connection string (a free Neon database is suitable for a small CV demo)
+- `TOKEN_SECRET` set to a unique random value of at least 32 characters
+
+Vercel builds the frontend with `npm run build`. The app fails clearly if production starts without PostgreSQL configured. Receipt images are processed only in temporary memory/disk for optional local OCR, then discarded; reviewed text and purchase records remain in PostgreSQL. OCR is optional and is unavailable in the standard serverless environment, so receipt lines can be entered and reviewed manually.
+
+This is a personal, non-commercial CV/demo deployment. Vercel's free Hobby plan is restricted to personal, non-commercial use and has usage limits; if this becomes a commercial service, move to a suitable plan and review storage, privacy, account recovery, email delivery, backups, and abuse controls first.
+
 The responsive website works in desktop, phone, and tablet browsers from the same address; separate Android/iOS builds are not required. Bookmarking works now. App-store distribution and installable PWA packaging are separate follow-up work.
 
 ## Product features

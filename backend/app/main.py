@@ -20,10 +20,14 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, inspect, select, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-DB_URL = os.getenv("DATABASE_URL", "sqlite:///./kitchloop.db")
+APP_ENV = os.getenv("APP_ENV", "development").lower()
+configured_db_url = os.getenv("DATABASE_URL")
+if APP_ENV == "production" and not configured_db_url:
+    raise RuntimeError("Set DATABASE_URL to a persistent PostgreSQL database before production startup.")
+DB_URL = configured_db_url or "sqlite:///./kitchloop.db"
 if DB_URL.startswith("postgresql://"):
     DB_URL = DB_URL.replace("postgresql://", "postgresql+psycopg://", 1)
-engine = create_engine(DB_URL, connect_args={"check_same_thread": False} if DB_URL.startswith("sqlite") else {})
+engine = create_engine(DB_URL, connect_args={"check_same_thread": False} if DB_URL.startswith("sqlite") else {}, pool_pre_ping=True)
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
 TOKEN_SECRET = os.getenv("TOKEN_SECRET", "local-development-secret-change-before-deploy")
 if os.getenv("APP_ENV", "development").lower() == "production" and (len(TOKEN_SECRET) < 32 or TOKEN_SECRET.lower().startswith(("replace", "change", "example"))):
@@ -507,8 +511,10 @@ async def upload_receipt(file:UploadFile=File(...),db:Session=Depends(db_session
     if len(raw)>10*1024*1024: raise HTTPException(413,"Receipt images must be 10 MB or smaller.")
     valid=(raw.startswith(b"\xff\xd8\xff") or raw.startswith(b"\x89PNG\r\n\x1a\n") or (raw[:4]==b"RIFF" and raw[8:12]==b"WEBP"))
     if not valid: raise HTTPException(415,"Upload a JPG, PNG, or WebP receipt image.")
-    upload_root=Path(os.getenv("UPLOAD_DIR","./uploads")).resolve();upload_root.mkdir(parents=True,exist_ok=True)
-    path=upload_root/f"{user.household_id}-{secrets.token_hex(16)}.image";path.write_bytes(raw)
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=".image", delete=False) as temporary:
+        path=Path(temporary.name)
+        temporary.write(raw)
     text_out="";ocr_status="manual_review"
     try:
         import shutil, subprocess
@@ -518,7 +524,9 @@ async def upload_receipt(file:UploadFile=File(...),db:Session=Depends(db_session
             if result.returncode==0 and result.stdout.strip(): text_out=result.stdout[:30000];ocr_status="ocr_needs_review"
     except (OSError,subprocess.TimeoutExpired):
         text_out=""
-    row=ReceiptUpload(household_id=user.household_id,uploaded_by=user.id,stored_path=str(path),original_name=Path(file.filename or "receipt-image").name[:180],ocr_text=text_out,status=ocr_status)
+    finally:
+        path.unlink(missing_ok=True)
+    row=ReceiptUpload(household_id=user.household_id,uploaded_by=user.id,stored_path="not-retained",original_name=Path(file.filename or "receipt-image").name[:180],ocr_text=text_out,status=ocr_status)
     db.add(row);db.commit();db.refresh(row)
     suggestions=[]
     if text_out:
@@ -654,23 +662,23 @@ def seed_demo():
 
 @app.post("/api/demo/seed")
 def seed():
-    if os.getenv("DEMO_MODE", "true").lower() != "true": raise HTTPException(404,"Demo seeding is disabled.")
+    demo_default = "false" if APP_ENV == "production" else "true"
+    if os.getenv("DEMO_MODE", demo_default).lower() != "true": raise HTTPException(404,"Demo seeding is disabled.")
     seed_demo();return {"message":"Demo household is ready.","email":"demo@kitchloop.local","password":"LoopDemo!2026"}
 
-@app.get("/{requested_path:path}", include_in_schema=False)
-def serve_web_client(requested_path: str):
-    """Serve the built single-page client when packaged in the public web image."""
-    if requested_path == "api" or requested_path.startswith("api/"):
-        raise HTTPException(404, "Not found.")
-    static_root = Path(os.getenv("STATIC_DIR", "/app/static")).resolve()
-    if not static_root.is_dir():
-        raise HTTPException(404, "Web client is not included in this API build.")
-    index = static_root / "index.html"
-    candidate = (static_root / requested_path).resolve() if requested_path else index
-    if candidate != static_root and static_root not in candidate.parents:
-        raise HTTPException(404, "Not found.")
-    if candidate.is_file():
-        return FileResponse(candidate)
-    if index.is_file():
-        return FileResponse(index)
-    raise HTTPException(404, "Web client is not available.")
+STATIC_ROOT = Path(os.getenv("STATIC_DIR", "/app/static")).resolve()
+if STATIC_ROOT.is_dir():
+    @app.get("/{requested_path:path}", include_in_schema=False)
+    def serve_web_client(requested_path: str):
+        """Serve the built client when packaged in the Docker image."""
+        if requested_path == "api" or requested_path.startswith("api/"):
+            raise HTTPException(404, "Not found.")
+        index = STATIC_ROOT / "index.html"
+        candidate = (STATIC_ROOT / requested_path).resolve() if requested_path else index
+        if candidate != STATIC_ROOT and STATIC_ROOT not in candidate.parents:
+            raise HTTPException(404, "Not found.")
+        if candidate.is_file():
+            return FileResponse(candidate)
+        if index.is_file():
+            return FileResponse(index)
+        raise HTTPException(404, "Web client is not available.")

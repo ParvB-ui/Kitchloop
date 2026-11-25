@@ -1,0 +1,11 @@
+[tool.vercel]
+entrypoint = "index:app"
+
+[tool.vercel.scripts]
+build = "npm run build"
+
+[tool.vercel.python]
+version = "3.12"
+
+[tool.vercel.fastapi.static]
+cdn = true
