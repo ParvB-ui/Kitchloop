@@ -7,7 +7,7 @@ requires-python = "==3.12.*"
 entrypoint = "index:app"
 
 [tool.vercel.scripts]
-build = "npm run build"
+build = "pnpm install --frozen-lockfile && pnpm run build"
 
 [tool.vercel.fastapi.static]
 cdn = true
