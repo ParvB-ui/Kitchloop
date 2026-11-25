@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+node_modules
+dist
+backend/.runtime-packages
+backend/.venv
+backend/__pycache__
+**/__pycache__
+**/*.py[cod]
+**/*.db
+uploads

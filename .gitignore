@@ -1,0 +1,15 @@
+node_modules/
+.pnpm-store/
+dist/
+.venv/
+backend/.runtime-packages/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+*.db
+.env
+.env.*
+!.env.example
+backend/larderloop.db
