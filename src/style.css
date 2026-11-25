@@ -28,3 +28,9 @@
 .plan-empty p{margin:0 0 13px;color:var(--muted);font-size:12px;line-height:1.6}
 [data-theme="dark"] .sign-out-button{color:#a0a69a}
 [data-theme="dark"] .sign-out-button:hover{background:#3b2926;border-color:#62443e;color:#f0b9a9}
+.exit-prompt-backdrop{z-index:40}
+.exit-prompt{width:min(430px,calc(100% - 28px));padding:22px}
+.exit-prompt h2{font-family:'Newsreader',serif;font-size:24px;font-weight:450;margin:5px 0 0;color:var(--ink)}
+.exit-prompt-copy{margin:8px 0 20px;color:var(--muted);font-size:12px;line-height:1.6}
+.exit-prompt .modal-footer{flex-wrap:wrap}
+[data-theme="dark"] .exit-prompt .cancel-button{background:#1a201a;color:#d8ddd3}
