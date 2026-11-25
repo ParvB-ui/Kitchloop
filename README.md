@@ -36,6 +36,8 @@ The root `index.py`, `pyproject.toml`, and `requirements.txt` configure Vercel's
 
 Vercel builds the frontend with `npm run build`. The app fails clearly if production starts without PostgreSQL configured. Receipt images are processed only in temporary memory/disk for optional local OCR, then discarded; reviewed text and purchase records remain in PostgreSQL. OCR is optional and is unavailable in the standard serverless environment, so receipt lines can be entered and reviewed manually.
 
+The Vercel Function is pinned to Singapore (`sin1`) to stay near the Neon database region. Static client files are served through Vercel's CDN.
+
 This is a personal, non-commercial CV/demo deployment. Vercel's free Hobby plan is restricted to personal, non-commercial use and has usage limits; if this becomes a commercial service, move to a suitable plan and review storage, privacy, account recovery, email delivery, backups, and abuse controls first.
 
 The responsive website works in desktop, phone, and tablet browsers from the same address; separate Android/iOS builds are not required. Bookmarking works now. App-store distribution and installable PWA packaging are separate follow-up work.
