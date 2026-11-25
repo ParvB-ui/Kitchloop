@@ -21,7 +21,7 @@ const steps: TourStep[] = [
   { target: 'notifications', page: 'Overview', title: 'Check your reminders', body: 'Open the bell to read household reminders, mark them as read or dismiss them.' },
 ];
 
-export default function ProductTour({ userId, restartKey, onNavigate }: { userId: number|string; restartKey: number; onNavigate: (page: TourPage) => void }) {
+export default function ProductTour({ userId, restartKey, paused, onNavigate }: { userId: number|string; restartKey: number; paused: boolean; onNavigate: (page: TourPage) => void }) {
   const storageKey = `kitchloop-guide-complete-${userId}`;
   const [stepIndex, setStepIndex] = useState<number|null>(() => {
     try { return localStorage.getItem(storageKey) ? null : 0; } catch { return 0; }
@@ -71,7 +71,7 @@ export default function ProductTour({ userId, restartKey, onNavigate }: { userId
     };
   }, [stepIndex, step?.target, step?.page, onNavigate]);
 
-  if (!step || stepIndex === null) return null;
+  if (!step || stepIndex === null || paused) return null;
   const finish = () => {
     try { localStorage.setItem(storageKey, 'complete'); } catch { /* The tour can still finish when storage is unavailable. */ }
     setStepIndex(null);
