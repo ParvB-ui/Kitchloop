@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
@@ -246,7 +246,7 @@ def freshness(item: FoodItem, today: date | None = None) -> dict:
     return {"estimate_date":due.isoformat(),"days_remaining":remaining,"status":status_name,"basis":"estimated","explanation":f"A general {days}-day freshness window for {item.category.lower()} stored in {item.location.lower()}. Check the package and inspect the food."}
 def item_json(item: FoodItem) -> dict:
     f=freshness(item)
-    return {"id":item.id,"name":item.name,"category":item.category,"subcategory":item.subcategory,"dietary_type":item.dietary_type,"quantity":item.quantity,"unit":item.unit,"location":item.location,"purchased_on":item.purchased_on.isoformat() if item.purchased_on else None,"freshness_days":item.freshness_days,"use_by":item.use_by.isoformat() if item.use_by else None,"best_before":item.best_before.isoformat() if item.best_before else None,"price_inr":item.price_inr,"opened":item.opened,"status":item.status,"created_at":item.created_at.isoformat(),"freshness":f}
+    return {"id":item.id,"name":item.name,"category":item.category,"subcategory":item.subcategory,"dietary_type":item.dietary_type,"quantity":item.quantity,"unit":item.unit,"location":item.location,"purchased_on":item.purchased_on.isoformat() if item.purchased_on else None,"freshness_days":item.freshness_days,"use_by":item.use_by.isoformat() if item.use_by else None,"best_before":item.best_before.isoformat() if item.best_before else None,"price_inr":item.price_inr,"opened":item.opened,"notes":item.notes,"status":item.status,"created_at":item.created_at.isoformat(),"freshness":f}
 def item_owned(db: Session, user: User, item_id: int) -> FoodItem:
     item=db.scalar(select(FoodItem).where(FoodItem.id==item_id,FoodItem.household_id==user.household_id))
     if not item: raise HTTPException(404,"That food item was not found in this household.")
@@ -506,26 +506,27 @@ def purchases(db:Db,user:UserDep,days:int=Query(180,ge=1,le=730),limit:int=Query
     return {"items":[{"id":p.id,"name":p.item_name,"quantity":p.quantity,"unit":p.unit,"price_inr":p.price_inr,"purchased_at":p.purchased_at.isoformat(),"receipt_id":p.receipt_id} for p in rows]}
 
 @app.post("/api/receipts/upload",status_code=201)
-async def upload_receipt(file:UploadFile=File(...),db:Session=Depends(db_session),user:User=Depends(get_user)):
+async def upload_receipt(file:UploadFile=File(...),extracted_text:str=Form(default=""),db:Session=Depends(db_session),user:User=Depends(get_user)):
     raw=await file.read(10*1024*1024+1)
     if len(raw)>10*1024*1024: raise HTTPException(413,"Receipt images must be 10 MB or smaller.")
     valid=(raw.startswith(b"\xff\xd8\xff") or raw.startswith(b"\x89PNG\r\n\x1a\n") or (raw[:4]==b"RIFF" and raw[8:12]==b"WEBP"))
     if not valid: raise HTTPException(415,"Upload a JPG, PNG, or WebP receipt image.")
-    import tempfile
-    with tempfile.NamedTemporaryFile(suffix=".image", delete=False) as temporary:
-        path=Path(temporary.name)
-        temporary.write(raw)
-    text_out="";ocr_status="manual_review"
-    try:
-        import shutil, subprocess
-        tesseract=shutil.which("tesseract")
-        if tesseract:
-            result=subprocess.run([tesseract,str(path),"stdout"],capture_output=True,text=True,timeout=25,check=False)
-            if result.returncode==0 and result.stdout.strip(): text_out=result.stdout[:30000];ocr_status="ocr_needs_review"
-    except (OSError,subprocess.TimeoutExpired):
-        text_out=""
-    finally:
-        path.unlink(missing_ok=True)
+    text_out=extracted_text.strip()[:30000];ocr_status="ocr_needs_review" if text_out else "manual_review"
+    if not text_out:
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".image", delete=False) as temporary:
+            path=Path(temporary.name)
+            temporary.write(raw)
+        try:
+            import shutil, subprocess
+            tesseract=shutil.which("tesseract")
+            if tesseract:
+                result=subprocess.run([tesseract,str(path),"stdout"],capture_output=True,text=True,timeout=25,check=False)
+                if result.returncode==0 and result.stdout.strip(): text_out=result.stdout[:30000];ocr_status="ocr_needs_review"
+        except (OSError,subprocess.TimeoutExpired):
+            text_out=""
+        finally:
+            path.unlink(missing_ok=True)
     row=ReceiptUpload(household_id=user.household_id,uploaded_by=user.id,stored_path="not-retained",original_name=Path(file.filename or "receipt-image").name[:180],ocr_text=text_out,status=ocr_status)
     db.add(row);db.commit();db.refresh(row)
     suggestions=[]
