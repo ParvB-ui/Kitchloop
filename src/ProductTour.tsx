@@ -8,12 +8,13 @@ type Rect = { top: number; left: number; width: number; height: number };
 
 const steps: TourStep[] = [
   { target: 'overview', page: 'Overview', title: 'Welcome to your kitchen', body: 'Kitchloop brings your food list, gentle freshness reminders, meal ideas and shopping tools together.' },
-  { target: 'add-food', page: 'Overview', title: 'Start by adding what you have', body: 'Add a food, quantity and storage place. Your suggestions will use the items your household actually logs.' },
+  { target: 'add-food', page: 'Overview', title: 'Start by adding what you have', body: 'Type a food name and quantity. Kitchloop suggests its food group, unit and storage area; you can edit details later.' },
+  { target: 'scan-home', page: 'Overview', title: 'Scan a package or grocery list', body: 'Open Scan a photo to read a product label, shopping list, or receipt. Kitchloop suggests inventory or shopping list and asks you to review before saving.' },
   { target: 'my-food', page: 'My food', title: 'Keep your inventory up to date', body: 'Search and filter your food, adjust what is on hand, and record items as used or wasted.' },
   { target: 'eat-first', page: 'Eat first', title: 'See what may need attention', body: 'This view sorts items by freshness estimates. Check the food and its package; these estimates are reminders, not safety advice.' },
   { target: 'recipes', page: 'Recipes', title: 'Find ideas for the food you have', body: 'Browse recipe ideas, see which ingredients are already in your kitchen, and open a recipe for its steps.' },
   { target: 'shopping', page: 'Shopping list', title: 'Make the next shop easier', body: 'Add items to your list, review what is already at home, and record purchases or things you chose not to buy.' },
-  { target: 'receipt', page: 'Receipt scan', title: 'Review a receipt', body: 'Upload a receipt to try text extraction, then check every suggested item before adding it. The image itself is not retained.' },
+  { target: 'receipt', page: 'Receipt scan', title: 'Review a receipt, product, or list', body: 'Text is read in your browser and routed to inventory or the shopping list. Check every suggestion before saving; product and list photos stay in your browser.' },
   { target: 'insights', page: 'Waste insights', title: 'Learn from what your household logs', body: 'See patterns from recorded use and waste. Early insights are labeled clearly and are not presented as measured savings.' },
   { target: 'impact', page: 'Your impact', title: 'See your recorded history', body: 'Explore purchases, food used, waste and avoided purchases. These totals reflect what your household entered.' },
   { target: 'household', page: 'Household', title: 'Share a kitchen with others', body: 'Manage household members and invitations here. Invite links are shared manually.' },
