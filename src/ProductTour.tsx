@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useEscape } from './useEscape';
 import { ArrowLeft, ArrowRight, Check, X } from 'lucide-react';
 
 export type TourPage = 'Overview'|'My food'|'Eat first'|'Waste insights'|'Recipes'|'Shopping list'|'Your impact'|'Receipt scan'|'Household';
@@ -72,12 +73,13 @@ export default function ProductTour({ userId, restartKey, paused, onNavigate }: 
     };
   }, [stepIndex, step?.target, step?.page, onNavigate]);
 
-  if (!step || stepIndex === null || paused) return null;
   const finish = () => {
     try { localStorage.setItem(storageKey, 'complete'); } catch { /* The tour can still finish when storage is unavailable. */ }
     setStepIndex(null);
     setTargetRect(null);
   };
+  useEscape(step !== null && !paused, finish);
+  if (!step || stepIndex === null || paused) return null;
   const goTo = (index: number) => setStepIndex(Math.max(0, Math.min(steps.length - 1, index)));
   const highlightStyle = targetRect ? { top: targetRect.top - 5, left: targetRect.left - 5, width: targetRect.width + 10, height: targetRect.height + 10 } : undefined;
 

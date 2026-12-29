@@ -7,13 +7,13 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 os.environ["KITCHLOOP_MIGRATING"] = "1"
-from app.main import Base  # noqa: E402
+from app.main import DB_URL, Base  # noqa: E402
 
 config = context.config
 if config.config_file_name:
     fileConfig(config.config_file_name)
 if os.getenv("DATABASE_URL"):
-    config.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"].replace("%", "%%"))
+    config.set_main_option("sqlalchemy.url", DB_URL.replace("%", "%%"))
 target_metadata = Base.metadata
 
 

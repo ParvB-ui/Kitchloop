@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 
 from pydantic import ValidationError
 
-from app.main import FoodEvent, FoodIn, FoodItem, freshness, score_item
+from app.main import FoodEvent, FoodIn, FoodItem, freshness, score_item, utcnow
 
 
 def sample(**changes):
@@ -35,7 +35,7 @@ class FreshnessTests(unittest.TestCase):
     def test_waste_risk_is_explainable_and_bounded(self):
         item = sample(quantity=5, purchased_on=date(2026, 11, 23))
         event = FoodEvent(id=1, household_id=1, item_id=1, event="wasted", quantity=1,
-                          value_inr=20, note="", created_at=datetime.utcnow())
+                          value_inr=20, note="", created_at=utcnow())
         result = score_item(item, [event])
         self.assertGreaterEqual(result["risk_score"], 0)
         self.assertLessEqual(result["risk_score"], 100)

@@ -11,6 +11,8 @@ Requirements: Node.js 20+, pnpm (or npm), and Python 3.11+.
 3. From `backend/`, start the API with `uvicorn app.main:app --reload --port 8000`.
 4. From the project root, start the client with `pnpm dev` and open the address Vite prints.
 
+Calendar dates ("today", purchase dates, reminders) follow India time by default. Set `UTC_OFFSET_MINUTES` to change that, for example `0` for UTC.
+
 The API defaults to SQLite in its current working directory. It can also use PostgreSQL through `DATABASE_URL`. The sign-in screen supports household registration and a clearly marked sample kitchen for local evaluation. The sample login is `demo@kitchloop.local` / `LoopDemo!2026`; keep demo mode off on any internet-facing deployment.
 
 ## Docker Compose
@@ -34,7 +36,7 @@ The root `index.py`, `pyproject.toml`, and `requirements.txt` configure Vercel's
 - `DATABASE_URL` set to a persistent PostgreSQL connection string (a free Neon database is suitable for a small CV demo)
 - `TOKEN_SECRET` set to a unique random value of at least 32 characters
 
-Vercel builds the frontend with `npm run build`. The app fails clearly if production starts without PostgreSQL configured. Receipt images are processed only in temporary memory/disk for optional local OCR, then discarded; reviewed text and purchase records remain in PostgreSQL. OCR is optional and is unavailable in the standard serverless environment, so receipt lines can be entered and reviewed manually.
+Vercel builds the frontend with `pnpm run build`. The app fails clearly if production starts without PostgreSQL configured. Receipt images are processed only in temporary memory/disk for optional local OCR, then discarded; reviewed text and purchase records remain in PostgreSQL. OCR is optional and is unavailable in the standard serverless environment, so receipt lines can be entered and reviewed manually.
 
 The Vercel Function is pinned to Singapore (`sin1`) to stay near the Neon database region. Static client files are served through Vercel's CDN.
 
@@ -44,7 +46,7 @@ The responsive website works in desktop, phone, and tablet browsers from the sam
 
 ## Product features
 
-- Household accounts and signed sessions, shared household inventory, member roles, and expiring invitation tokens.
+- Household accounts and signed sessions, shared household inventory, member roles, and expiring invitation tokens. Sign-in pauses for up to 15 minutes after 10 failed attempts on one account.
 - Food inventory with search, editing, quantity updates, partial consumption and waste records, storage locations, freshness estimates, and item categories including vegetarian, non-vegetarian, and egg labels with subcategories such as dairy and spices.
 - Explainable consume-first and waste-risk guidance based on household records.
 - Dietary and time filters for recipes matched to available ingredients, with missing ingredients sent to the shopping list.

@@ -24,6 +24,7 @@ services:
       APP_ENV: ${APP_ENV:-production}
       DEMO_MODE: ${DEMO_MODE:-false}
       UPLOAD_DIR: /data/uploads
+      UTC_OFFSET_MINUTES: ${UTC_OFFSET_MINUTES:-330}
     volumes:
       - kitchloop-data:/data
   web:

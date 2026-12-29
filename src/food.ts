@@ -1,3 +1,5 @@
+import { apiFetch, errorText, readJson } from './api';
+
 export type Food = {
   id: number; name: string; category: string; subcategory: string;
   dietary_type: 'veg'|'non_veg'|'egg'|'unspecified';
@@ -19,15 +21,27 @@ export function mapApiFood(x: any, bought = 'Recently'): Food {
   };
 }
 
+/** Today on this device's calendar. toISOString() would give yesterday until 5:30 am in India. */
+export function localToday(now = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+export function daysLeft(days: number): string {
+  if (days === 0) return 'freshness estimate ends today';
+  const count = `${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'}`;
+  return days < 0 ? `${count} past the freshness estimate` : `about ${count} left`;
+}
+
 const PAGE_SIZE = 200;
 
 /** The API returns inventory in pages, so keep asking until a page comes back short. */
 export async function fetchAllFoods(token: string): Promise<Food[]> {
   const foods = new Map<number, Food>();
   for (let offset = 0; ; offset += PAGE_SIZE) {
-    const response = await fetch(`/api/inventory?offset=${offset}&limit=${PAGE_SIZE}`, { headers: { Authorization: `Bearer ${token}` } });
-    if (!response.ok) throw new Error('Could not load your food. Please try again.');
-    const { items } = await response.json();
+    const response = await apiFetch(`/api/inventory?offset=${offset}&limit=${PAGE_SIZE}`, { headers: { Authorization: `Bearer ${token}` } });
+    const { items, detail } = await readJson(response);
+    if (!response.ok) throw new Error(errorText(detail, 'Could not load your food. Please try again.'));
     for (const item of items) foods.set(item.id, mapApiFood(item));
     if (items.length < PAGE_SIZE) return [...foods.values()];
   }
