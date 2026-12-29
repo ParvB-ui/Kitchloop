@@ -1,6 +1,7 @@
 services:
   db:
     image: postgres:17-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: kitchloop
       POSTGRES_USER: kitchloop
@@ -8,29 +9,40 @@ services:
     volumes:
       - kitchloop-postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U kitchloop -d kitchloop"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U kitchloop -d kitchloop"]
       interval: 5s
       timeout: 3s
       retries: 20
   api:
     build: ./backend
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql+psycopg://kitchloop:${POSTGRES_PASSWORD}@db:5432/kitchloop
-      TOKEN_SECRET: ${TOKEN_SECRET:-replace-this-before-deploy}
-      CORS_ORIGINS: http://localhost:8080
+      # The password is passed separately, so it may contain characters such as @ / or %.
+      DATABASE_URL: postgresql+psycopg://kitchloop@db:5432/kitchloop
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TOKEN_SECRET: ${TOKEN_SECRET:?Set TOKEN_SECRET in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
       APP_ENV: ${APP_ENV:-production}
       DEMO_MODE: ${DEMO_MODE:-false}
       UPLOAD_DIR: /data/uploads
       UTC_OFFSET_MINUTES: ${UTC_OFFSET_MINUTES:-330}
     volumes:
       - kitchloop-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
   web:
     build: .
+    restart: unless-stopped
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     ports:
       - "8080:80"
 volumes:

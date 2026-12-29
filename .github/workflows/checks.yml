@@ -66,13 +66,31 @@ jobs:
     timeout-minutes: 15
     env:
       # Throwaway values for this run only.
-      POSTGRES_PASSWORD: ci-only-database-password
+      # The symbols check that a strong password does not break the database address.
+      POSTGRES_PASSWORD: ci-only@database/pass%word:1
       TOKEN_SECRET: ci-only-signing-value-that-is-long-enough
     steps:
       - uses: actions/checkout@v7
-      - run: docker compose up --build --detach
+      - run: docker compose up --build --detach --wait --wait-timeout 180
       - name: Use the app through nginx
         run: bash .github/workflows/smoke-test.sh http://localhost:8080
+      - name: Replace the API container and keep the data
+        run: |
+          api_ip() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q api)"; }
+          before=$(api_ip)
+          network=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' "$(docker compose ps -q api)")
+          docker compose rm --stop --force api
+          # Take the old address, so the new API container must get a different one.
+          docker run -d --name placeholder --network "$network" nginx:alpine
+          docker compose up --detach --wait --wait-timeout 90 --no-deps api
+          after=$(api_ip); echo "API moved from $before to $after"; test "$before" != "$after"
+          sleep 6
+          curl -fsS http://localhost:8080/api/health
+          curl -fsS http://localhost:8080/api/auth/login -H 'Content-Type: application/json' -d '{"email":"smoke@example.test","password":"a-throwaway-password"}' | jq -e .access_token >/dev/null
+      - name: Stop cleanly
+        run: |
+          docker compose stop api
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq api)")" != 137
       - if: failure()
         run: docker compose logs
 
