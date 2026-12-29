@@ -19,7 +19,11 @@ class ApiIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="kitchloop-api-test-")
         root = Path(self.temp.name)
-        self.engine = create_engine(f"sqlite:///{root / 'test.sqlite'}", connect_args={"check_same_thread": False})
+        # TEST_DATABASE_URL must point at a disposable database: every table is dropped before each test.
+        test_url = os.getenv("TEST_DATABASE_URL")
+        self.engine = create_engine(test_url) if test_url else create_engine(f"sqlite:///{root / 'test.sqlite'}", connect_args={"check_same_thread": False})
+        if test_url:
+            main.Base.metadata.drop_all(self.engine)
         main.Base.metadata.create_all(self.engine)
         self.sessions = sessionmaker(self.engine, expire_on_commit=False)
         self.original_sessions = main.SessionLocal

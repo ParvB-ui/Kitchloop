@@ -63,7 +63,9 @@ The core product flows are implemented and covered by automated checks, but this
 - Client production build: `pnpm build`
 - Client UI tests: `pnpm test`
 - API tests from `backend/`: `python -m pytest -q`
+- API tests on PostgreSQL: set `TEST_DATABASE_URL` to a disposable database first. Its tables are dropped before every test.
 - API schema migrations: `alembic upgrade head`
+- GitHub runs all of these, plus both Docker setups, on every pull request (`.github/workflows/checks.yml`).
 
 ## Project structure
 
