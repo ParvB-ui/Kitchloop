@@ -17,7 +17,8 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, inspect, select, text
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, delete, func, inspect, select, text
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 APP_ENV = os.getenv("APP_ENV", "development").lower()
@@ -151,6 +152,13 @@ class PurchaseAvoidance(Base):
     estimated_value_inr: Mapped[float] = mapped_column(Float, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
+class LoginAttempt(Base):
+    """A failed sign-in. Kept in the database so the limit holds across serverless instances."""
+    __tablename__ = "login_attempts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email_hash: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
 class RegisterIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: str = Field(min_length=3, max_length=254)
@@ -183,7 +191,7 @@ class EventIn(BaseModel): quantity: float = Field(gt=0); note: str = ""
 class ShoppingIn(BaseModel): name: str = Field(min_length=1, max_length=120); quantity: float = Field(default=1, gt=0); unit: str = "pieces"
 class PurchaseConfirmIn(BaseModel): price_inr: float = Field(default=0, ge=0); location: str = "Pantry"
 class InviteIn(BaseModel): email: str = Field(min_length=3, max_length=254); role: Literal["member", "admin"] = "member"
-class AcceptInviteIn(BaseModel): token: str = Field(min_length=20, max_length=200)
+class AcceptInviteIn(BaseModel): token: str = Field(min_length=20, max_length=200); leave_current_household: bool = False
 class ReceiptLineIn(BaseModel): name: str = Field(min_length=1, max_length=120); quantity: float = Field(default=1, gt=0); unit: str = Field(default="pieces", max_length=30); price_inr: float = Field(default=0, ge=0); category: str = "Other"; subcategory: str = "Other"; dietary_type: Literal["veg", "non_veg", "egg", "unspecified"] = "unspecified"; location: str = "Pantry"
 class ReceiptConfirmIn(BaseModel): purchased_on: date = Field(default_factory=date.today); items: list[ReceiptLineIn] = Field(min_length=1, max_length=100)
 
@@ -196,6 +204,26 @@ RECIPES = [
  {"name":"Quick chicken and tomato skillet","time_minutes":25,"meal":"Dinner","dietary_type":"non_veg","ingredients":["Chicken breast","Tomatoes","Coriander"],"instructions":["Cut chicken into even pieces and cook through in a hot pan.","Add chopped tomatoes and simmer until soft.","Finish with coriander. Check the chicken is fully cooked before serving."],"why":"Uses household poultry alongside ripe produce."},
  {"name":"Egg and greens toast","time_minutes":15,"meal":"Breakfast","dietary_type":"egg","ingredients":["Eggs","Baby spinach","Sourdough bread"],"instructions":["Wilt the spinach in a pan.","Cook the egg to your preference, following safe handling guidance.","Serve over toasted bread with the greens."],"why":"Combines breakfast staples already on hand."},
 ]
+
+RECEIPT_NON_ITEM = re.compile(r"\b(?:(?:sub)?totals?|tax(?:es|able)?|[a-z]{0,2}gst(?:in)?|discounts?|cash(?:back|ier)?|change|balance|amount|thank you)\b", re.IGNORECASE)
+
+def singular(word: str) -> str:
+    if len(word)<4 or word.endswith(("ss","us")): return word
+    if word.endswith("ies"): return word[:-3]+"y"
+    if word.endswith(("oes","ses","xes","ches","shes")): return word[:-2]
+    return word[:-1] if word.endswith("s") else word
+def ingredient_key(name: str) -> str:
+    """Compare food names without caring about case, punctuation, or plurals."""
+    return " ".join(singular(word) for word in re.findall(r"\w+",name.casefold()))
+def recipe_uses(recipe: dict, skipped: str) -> bool:
+    """Err towards hiding a recipe: people use this filter for allergies."""
+    text_key=f" {ingredient_key(' '.join([recipe['name'],*recipe['ingredients'],*recipe['instructions']]))} "
+    return f" {skipped} " in text_key or any(f" {ingredient_key(name)} " in f" {skipped} " for name in recipe["ingredients"])
+
+def normalize_email(value: str) -> str:
+    email=value.strip().lower()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email): raise HTTPException(422,"Enter a valid email address.")
+    return email
 
 def db_session():
     with SessionLocal() as db: yield db
@@ -238,12 +266,14 @@ def freshness(item: FoodItem, today: date | None = None) -> dict:
     if item.opened: days=max(1, round(days*0.65))
     if item.location.lower() in ("freezer","freezer · drawer"): days=max(days,90)
     due=start+timedelta(days=days)
+    basis="estimated";explanation=f"A general {days}-day freshness window for {item.category.lower()} stored in {item.location.lower()}. Check the package and inspect the food."
+    if item.use_by and item.use_by<=due: due=item.use_by;basis="use_by";explanation="Based on the use-by date recorded from the package."
     remaining=(due-today).days
-    if item.use_by and item.use_by <= today: status_name="use_by_passed"
+    if item.use_by and item.use_by<today: status_name="use_by_passed"
     elif remaining<=0: status_name="check_now"
     elif remaining<=2: status_name="soon"
     else: status_name="fresh"
-    return {"estimate_date":due.isoformat(),"days_remaining":remaining,"status":status_name,"basis":"estimated","explanation":f"A general {days}-day freshness window for {item.category.lower()} stored in {item.location.lower()}. Check the package and inspect the food."}
+    return {"estimate_date":due.isoformat(),"days_remaining":remaining,"status":status_name,"basis":basis,"explanation":explanation}
 def item_json(item: FoodItem) -> dict:
     f=freshness(item)
     return {"id":item.id,"name":item.name,"category":item.category,"subcategory":item.subcategory,"dietary_type":item.dietary_type,"quantity":item.quantity,"unit":item.unit,"location":item.location,"purchased_on":item.purchased_on.isoformat() if item.purchased_on else None,"freshness_days":item.freshness_days,"use_by":item.use_by.isoformat() if item.use_by else None,"best_before":item.best_before.isoformat() if item.best_before else None,"price_inr":item.price_inr,"opened":item.opened,"notes":item.notes,"status":item.status,"created_at":item.created_at.isoformat(),"freshness":f}
@@ -289,16 +319,28 @@ def taxonomy(): return {"food_groups":FOOD_TAXONOMY,"dietary_types":{"veg":"Vege
 
 @app.post("/api/auth/register",status_code=201)
 def register(body:RegisterIn,db:Db):
-    email=body.email.strip().lower()
+    email=normalize_email(body.email)
     if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,"An account with this email already exists.")
     household=Household(name=body.household.strip());db.add(household);db.flush()
     user=User(email=email,display_name=body.name.strip(),password_hash=pw_hash(body.password),household_id=household.id);db.add(user);db.commit();db.refresh(user)
     return {"access_token":token_for(user),"token_type":"bearer","user":{"id":user.id,"name":user.display_name,"email":user.email,"household":household.name}}
 
+MAX_FAILED_LOGINS = 10
+LOGIN_WINDOW = timedelta(minutes=15)
+
 @app.post("/api/auth/login")
 def login(body:LoginIn,db:Db):
-    user=db.scalar(select(User).where(User.email==body.email.strip().lower()))
+    email=body.email.strip().lower();email_hash=hashlib.sha256(email.encode()).hexdigest();now=datetime.utcnow()
+    db.execute(delete(LoginAttempt).where(LoginAttempt.created_at<=now-LOGIN_WINDOW));db.commit()
+    failures=db.scalars(select(LoginAttempt.created_at).where(LoginAttempt.email_hash==email_hash).order_by(LoginAttempt.created_at.desc()).limit(MAX_FAILED_LOGINS)).all()
+    if len(failures)>=MAX_FAILED_LOGINS:
+        wait=max(1,int((failures[-1]+LOGIN_WINDOW-now).total_seconds()))
+        raise HTTPException(429,f"Too many sign-in attempts. Try again in {-(-wait//60)} min.",headers={"Retry-After":str(wait)})
+    # Record the attempt before the slow password check so parallel guesses are counted too.
+    db.add(LoginAttempt(email_hash=email_hash,created_at=now));db.commit()
+    user=db.scalar(select(User).where(User.email==email))
     if not user or not verify_pw(body.password,user.password_hash): raise HTTPException(401,"Email or password is incorrect.")
+    db.execute(delete(LoginAttempt).where(LoginAttempt.email_hash==email_hash));db.commit()
     return {"access_token":token_for(user),"token_type":"bearer","user":{"id":user.id,"name":user.display_name,"email":user.email,"household_id":user.household_id}}
 
 @app.get("/api/auth/me")
@@ -323,8 +365,7 @@ def household_members(db:Db,user:UserDep):
 @app.post("/api/household/invites",status_code=201)
 def create_invite(body:InviteIn,db:Db,user:UserDep):
     if user.role not in {"owner","admin"}: raise HTTPException(403,"Only an owner or admin can invite household members.")
-    email=body.email.strip().lower()
-    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email): raise HTTPException(422,"Enter a valid email address.")
+    email=normalize_email(body.email)
     if db.scalar(select(User).where(User.email==email,User.household_id==user.household_id)): raise HTTPException(409,"That person is already in this household.")
     token=secrets.token_urlsafe(32);invite=HouseholdInvite(household_id=user.household_id,email=email,role=body.role,token_hash=hashlib.sha256(token.encode()).hexdigest(),expires_at=datetime.utcnow()+timedelta(days=7));db.add(invite);db.commit();db.refresh(invite)
     return {"id":invite.id,"email":email,"role":invite.role,"token":token,"expires_at":invite.expires_at.isoformat(),"note":"Share this invite link securely. It expires in seven days."}
@@ -335,6 +376,11 @@ def accept_invite(body:AcceptInviteIn,db:Db,user:UserDep):
     invite=db.scalar(select(HouseholdInvite).where(HouseholdInvite.token_hash==fingerprint))
     if not invite or invite.accepted_at or invite.expires_at<datetime.utcnow(): raise HTTPException(400,"This invitation is invalid or has expired.")
     if invite.email!=user.email: raise HTTPException(403,"Sign in with the email address this invitation was sent to.")
+    if not body.leave_current_household:
+        members=db.scalar(select(func.count()).select_from(User).where(User.household_id==user.household_id))
+        foods=db.scalar(select(func.count()).select_from(FoodItem).where(FoodItem.household_id==user.household_id,FoodItem.status=="active"))
+        if members==1 and foods:
+            raise HTTPException(409,{"code":"leaves_food_behind","message":f"You are the only member of your current household. If you join this one, you will lose access to the {foods} food{'' if foods==1 else 's'} recorded there, along with its shopping list and history."})
     user.household_id=invite.household_id;user.role=invite.role;invite.accepted_at=datetime.utcnow();db.commit()
     household=db.get(Household,user.household_id)
     return {"household":{"id":household.id,"name":household.name},"role":user.role}
@@ -348,7 +394,7 @@ def inventory(db:Db,user:UserDep,category:str|None=None,subcategory:str|None=Non
         if dietary_type not in {"veg","non_veg","egg","unspecified"}: raise HTTPException(422,"Choose veg, non_veg, egg, or unspecified.")
         stmt=stmt.where(FoodItem.dietary_type==dietary_type)
     if search: stmt=stmt.where(FoodItem.name.ilike(f"%{search}%"))
-    items=db.scalars(stmt.order_by(FoodItem.created_at.desc()).offset(offset).limit(limit)).all()
+    items=db.scalars(stmt.order_by(FoodItem.created_at.desc(),FoodItem.id.desc()).offset(offset).limit(limit)).all()
     return {"items":[item_json(i) for i in items],"offset":offset,"limit":limit}
 
 @app.post("/api/inventory",status_code=201)
@@ -362,7 +408,9 @@ def add_food(body:FoodIn,db:Db,user:UserDep):
 @app.patch("/api/inventory/{item_id}")
 def update_food(item_id:int,body:FoodIn,db:Db,user:UserDep):
     item=item_owned(db,user,item_id)
-    for key,value in body.model_dump(exclude_unset=True).items(): setattr(item,key,value)
+    changes=body.model_dump(exclude_unset=True)
+    if "freshness_days" in changes and changes["freshness_days"] is None: changes["freshness_days"]=DEFAULT_DAYS.get(body.subcategory,5)
+    for key,value in changes.items(): setattr(item,key,value)
     db.commit();db.refresh(item);return item_json(item)
 
 @app.delete("/api/inventory/{item_id}",status_code=204)
@@ -374,7 +422,8 @@ def record_event(item_id:int,kind:str,body:EventIn,db:Session,user:User):
     if body.quantity>item.quantity: raise HTTPException(422,f"Only {item.quantity:g} {item.unit} is recorded in the kitchen.")
     ratio=body.quantity/item.quantity if item.quantity else 0
     event=FoodEvent(household_id=user.household_id,item_id=item.id,event=kind,quantity=body.quantity,value_inr=round(item.price_inr*ratio,2),note=body.note)
-    db.add(event);item.quantity=round(item.quantity-body.quantity,3)
+    # price_inr is the value of what is left, so each rupee is counted in only one outcome.
+    db.add(event);item.quantity=round(item.quantity-body.quantity,3);item.price_inr=max(0,round(item.price_inr-event.value_inr,2))
     if item.quantity<=0.00001: item.status="consumed" if kind=="consumed" else "wasted"
     db.commit();db.refresh(item)
     return {"event":kind,"remaining":item.quantity,"item":item_json(item),"recorded_value_inr":event.value_inr}
@@ -411,7 +460,7 @@ def household_report(db:Db,user:UserDep):
     for event in events:
         item=by_id.get(event.item_id)
         if not item: continue
-        row=grouped.setdefault(item.name.casefold(),{"name":item.name,"category":item.category,"wasted_quantity":0.0,"consumed_quantity":0.0,"waste_events":0,"consumed_events":0,"wasted_value_inr":0.0,"unit":item.unit})
+        row=grouped.setdefault((item.name.casefold(),item.unit),{"name":item.name,"category":item.category,"wasted_quantity":0.0,"consumed_quantity":0.0,"waste_events":0,"consumed_events":0,"wasted_value_inr":0.0,"unit":item.unit})
         if event.event=="wasted": row["wasted_quantity"]+=event.quantity;row["wasted_value_inr"]+=event.value_inr;row["waste_events"]+=1
         elif event.event=="consumed": row["consumed_quantity"]+=event.quantity;row["consumed_events"]+=1
     patterns=[]
@@ -435,16 +484,17 @@ def get_recipes(): return {"recipes":RECIPES}
 @app.post("/api/recipes/recommend")
 def recommend_recipes(db:Db,user:UserDep,meal:str|None=None,maximum_minutes:int|None=Query(None,ge=1,le=240),dietary_preference:Literal["veg","non_veg","egg","any"]="any",exclude:list[str]=Query(default=[])):
     items=db.scalars(select(FoodItem).where(FoodItem.household_id==user.household_id,FoodItem.status=="active")).all()
-    available={i.name.casefold():i for i in items if freshness(i)["status"]!="use_by_passed" and i.status=="active"}
-    excluded={x.casefold() for x in exclude};out=[]
+    available={ingredient_key(i.name):i for i in items if freshness(i)["status"]!="use_by_passed" and i.status=="active"}
+    excluded={key for key in map(ingredient_key,exclude) if key};out=[]
     for recipe in RECIPES:
         if meal and recipe["meal"].casefold()!=meal.casefold():continue
         if maximum_minutes and recipe["time_minutes"]>maximum_minutes:continue
         if dietary_preference=="veg" and recipe.get("dietary_type")!="veg":continue
         if dietary_preference in {"non_veg","egg"} and recipe.get("dietary_type") not in {dietary_preference,"veg"}:continue
-        wants=[n for n in recipe["ingredients"] if n.casefold() not in excluded]
-        have=[n for n in wants if n.casefold() in available];missing=[n for n in wants if n.casefold() not in available]
-        risk_uses=[n for n in have if freshness(available[n.casefold()])["days_remaining"]<=2]
+        if any(recipe_uses(recipe,key) for key in excluded):continue
+        wants=recipe["ingredients"]
+        have=[n for n in wants if ingredient_key(n) in available];missing=[n for n in wants if ingredient_key(n) not in available]
+        risk_uses=[n for n in have if freshness(available[ingredient_key(n)])["days_remaining"]<=2]
         out.append({**recipe,"available":have,"missing":missing,"uses_first":risk_uses,"match_percent":round(len(have)/max(len(wants),1)*100),"why":recipe["why"]})
     return {"recipes":sorted(out,key=lambda r:(-len(r["uses_first"]),-r["match_percent"],r["time_minutes"]))}
 
@@ -531,13 +581,12 @@ async def upload_receipt(file:UploadFile=File(...),extracted_text:str=Form(defau
     db.add(row);db.commit();db.refresh(row)
     suggestions=[]
     if text_out:
-        excluded={"total","subtotal","tax","gst","cgst","sgst","discount","cash","change","balance","amount","thank you"}
         seen=set()
         for line in text_out.splitlines():
             match=re.match(r"^\s*(.+?)\s+(?:₹\s*|INR\s*)?([0-9]{1,6}(?:[.,][0-9]{1,2})?)\s*$",line.strip(),re.IGNORECASE)
             if not match: continue
             name=re.sub(r"\s+"," ",match.group(1)).strip(" .:-")
-            if len(name)<2 or len(name)>80 or not re.search(r"[A-Za-z]",name) or any(word in name.casefold() for word in excluded): continue
+            if len(name)<2 or len(name)>80 or not re.search(r"[A-Za-z]",name) or RECEIPT_NON_ITEM.search(name): continue
             if name.casefold() in seen: continue
             seen.add(name.casefold())
             suggestions.append({"name":name,"quantity":1,"unit":"pieces","price_inr":float(match.group(2).replace(",",".")),"category":"Other","subcategory":"Other","dietary_type":"unspecified","location":"Pantry","confidence":"low","requires_review":True})
@@ -567,10 +616,15 @@ def analytics(db:Db,user:UserDep,days:int=Query(30,ge=1,le=365)):
     since=datetime.utcnow()-timedelta(days=days);events=db.scalars(select(FoodEvent).where(FoodEvent.household_id==user.household_id,FoodEvent.created_at>=since)).all()
     active=db.scalars(select(FoodItem).where(FoodItem.household_id==user.household_id,FoodItem.status=="active")).all()
     used=[e for e in events if e.event=="consumed"];wasted=[e for e in events if e.event=="wasted"]
-    total=sum(e.quantity for e in used+wasted);loss=sum(e.value_inr for e in wasted)
+    # Grams and pieces cannot be added together, so work out each food's wasted share and average those.
+    used_by_item:dict[int,float]={};wasted_by_item:dict[int,float]={}
+    for e in used: used_by_item[e.item_id]=used_by_item.get(e.item_id,0)+e.quantity
+    for e in wasted: wasted_by_item[e.item_id]=wasted_by_item.get(e.item_id,0)+e.quantity
+    shares=[wasted_by_item.get(i,0)/(wasted_by_item.get(i,0)+used_by_item.get(i,0)) for i in used_by_item.keys()|wasted_by_item.keys()]
+    loss=sum(e.value_inr for e in wasted)
     avoided=db.scalars(select(PurchaseAvoidance).where(PurchaseAvoidance.household_id==user.household_id,PurchaseAvoidance.created_at>=since)).all()
     purchases_rows=db.scalars(select(PurchaseRecord).where(PurchaseRecord.household_id==user.household_id,PurchaseRecord.purchased_at>=since.date())).all()
-    return {"days":days,"inventory_count":len(active),"inventory_value_inr":round(sum(i.price_inr for i in active),2),"purchased_quantity":round(sum(p.quantity for p in purchases_rows),2),"purchase_spend_inr":round(sum(p.price_inr for p in purchases_rows),2),"consumed_quantity":round(sum(e.quantity for e in used),2),"wasted_quantity":round(sum(e.quantity for e in wasted),2),"waste_percentage":round(sum(e.quantity for e in wasted)/total*100,1) if total else None,"recorded_waste_value_inr":round(loss,2),"avoided_purchase_count":len(avoided),"recorded_avoided_purchase_value_inr":round(sum(a.estimated_value_inr for a in avoided),2),"estimated_savings_inr":None,"savings_note":"Waste value uses recorded purchase prices. Avoided-purchase value is an estimate from prior unit prices, not verified savings.","events_recorded":len(events)}
+    return {"days":days,"inventory_count":len(active),"inventory_value_inr":round(sum(i.price_inr for i in active),2),"purchased_quantity":round(sum(p.quantity for p in purchases_rows),2),"purchase_spend_inr":round(sum(p.price_inr for p in purchases_rows),2),"consumed_quantity":round(sum(e.quantity for e in used),2),"wasted_quantity":round(sum(e.quantity for e in wasted),2),"waste_percentage":round(sum(shares)/len(shares)*100,1) if shares else None,"foods_purchased":len(purchases_rows),"foods_consumed":len(used_by_item),"foods_wasted":len(wasted_by_item),"recorded_waste_value_inr":round(loss,2),"avoided_purchase_count":len(avoided),"recorded_avoided_purchase_value_inr":round(sum(a.estimated_value_inr for a in avoided),2),"estimated_savings_inr":None,"savings_note":"Waste value uses recorded purchase prices. Avoided-purchase value is an estimate from prior unit prices, not verified savings.","events_recorded":len(events)}
 
 @app.get("/api/analytics/waste-trends")
 def waste_trends(db:Db,user:UserDep,days:int=Query(365,ge=30,le=730)):
@@ -597,16 +651,18 @@ def waste_trends(db:Db,user:UserDep,days:int=Query(365,ge=30,le=730)):
 @app.get("/api/notifications")
 def notifications(db:Db,user:UserDep):
     items=db.scalars(select(FoodItem).where(FoodItem.household_id==user.household_id,FoodItem.status=="active")).all()
+    known=set(db.scalars(select(AppNotification.fingerprint).where(AppNotification.household_id==user.household_id)).all())
+    # Another request may be saving the same reminder right now, so let the database skip duplicates.
+    insert=postgresql.insert if db.get_bind().dialect.name=="postgresql" else sqlite.insert
     for item in items:
         f=freshness(item)
         if f["days_remaining"]<=2 or f["status"]=="use_by_passed":
             kind="use_by" if f["status"]=="use_by_passed" else "freshness"
             fp=f"{user.household_id}:{item.id}:{kind}:{f['estimate_date']}"
-            row=db.scalar(select(AppNotification).where(AppNotification.fingerprint==fp))
-            if not row:
+            if fp not in known:
                 title="Use-by date reached" if kind=="use_by" else "Worth checking soon"
-                message=f"The use-by date for {item.name} has passed. Do not use this reminder to decide whether food is safe." if kind=="use_by" else f"Check {item.name}; its estimated freshness window is ending."
-                db.add(AppNotification(household_id=user.household_id,item_id=item.id,kind=kind,title=title,message=message,fingerprint=fp))
+                message=f"The use-by date for {item.name} has passed. Do not use this reminder to decide whether food is safe." if kind=="use_by" else f"Check {item.name}; its use-by date is close." if f["basis"]=="use_by" else f"Check {item.name}; its estimated freshness window is ending."
+                db.execute(insert(AppNotification).values(household_id=user.household_id,item_id=item.id,kind=kind,title=title,message=message,fingerprint=fp).on_conflict_do_nothing(index_elements=["fingerprint"]))
     db.commit()
     notifications_rows=db.scalars(select(AppNotification).where(AppNotification.household_id==user.household_id,AppNotification.dismissed_at.is_(None)).order_by(AppNotification.created_at.desc()).limit(100)).all()
     return {"items":[{"id":n.id,"item_id":n.item_id,"kind":n.kind,"title":n.title,"message":n.message,"read":bool(n.read_at),"created_at":n.created_at.isoformat()} for n in notifications_rows],"unread_count":sum(1 for n in notifications_rows if not n.read_at)}

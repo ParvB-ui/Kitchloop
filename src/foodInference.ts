@@ -28,6 +28,18 @@ const rules: Array<{ terms: string[]; category: string; subcategory: string; die
   { terms: ['leftover'], category: 'Leftovers', subcategory: 'Leftovers', location: 'Fridge' },
 ];
 
+function singular(word: string): string {
+  if (word.length < 4 || /(ss|us)$/.test(word)) return word;
+  if (word.endsWith('ies')) return `${word.slice(0, -3)}y`;
+  if (/(oes|ses|xes|ches|shes)$/.test(word)) return word.slice(0, -2);
+  return word.endsWith('s') ? word.slice(0, -1) : word;
+}
+
+/** Compare food names without caring about case, punctuation, or plurals. Mirrors ingredient_key in the API. */
+export function ingredientKey(name: string): string {
+  return (name.toLowerCase().match(/[\p{L}\p{N}\p{M}_]+/gu) ?? []).map(singular).join(' ');
+}
+
 export function inferFoodDetails(name: string): FoodDetails {
   const normalized = name.toLocaleLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ');
   const padded = ` ${normalized.trim()} `;
