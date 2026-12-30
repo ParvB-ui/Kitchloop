@@ -10,3 +10,4 @@ backend/__pycache__
 **/*.py[cod]
 **/*.db
 uploads
+.local/

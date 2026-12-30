@@ -21,6 +21,10 @@ Copy `.env.example` to `.env`, replace both placeholder secrets with unique rand
 
 For an internet-facing service, configure HTTPS at the hosting edge, a managed PostgreSQL service with backups, persistent receipt storage, a unique `TOKEN_SECRET` of at least 32 characters, and the correct browser origins. Keep `APP_ENV=production` and `DEMO_MODE=false`. The included Compose stack is a single-host deployment starting point; it does not provide managed backups, monitoring, or high availability.
 
+## On your own laptop and phone
+
+On Windows, run `.\start.ps1` in PowerShell 7. The first run sets everything up; after that it starts in a few seconds and prints two addresses, one for the laptop and one for a phone on the same Wi-Fi or hotspot. Create an account, then sign in with it on both. Your data is in the `.local` folder. The connection is not encrypted, so use it on a network you trust.
+
 ## Public hosting on Render
 
 `render.yaml` defines a single same-origin web service, managed PostgreSQL in Singapore, and persistent storage for receipt uploads. `Dockerfile.render` builds the React client and FastAPI API into one service, serves the client from FastAPI, runs Alembic migrations at startup, and binds to Render's assigned `PORT`. Production mode is enabled, demo seeding is disabled, and Render generates the session-signing secret.
