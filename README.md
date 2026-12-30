@@ -33,10 +33,11 @@ The root `index.py`, `pyproject.toml`, and `requirements.txt` configure Vercel's
 
 - `APP_ENV=production`
 - `DEMO_MODE=false` (also defaults to off in production)
+- `APP_URL` set to the address people open, plus `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `MAIL_FROM` from an email provider, if you want password reset emails
 - `DATABASE_URL` set to a persistent PostgreSQL connection string (a free Neon database is suitable for a small CV demo)
 - `TOKEN_SECRET` set to a unique random value of at least 32 characters
 
-Vercel builds the frontend with `pnpm run build`. The app fails clearly if production starts without PostgreSQL configured. Receipt images are processed only in temporary memory/disk for optional local OCR, then discarded; reviewed text and purchase records remain in PostgreSQL. OCR is optional and is unavailable in the standard serverless environment, so receipt lines can be entered and reviewed manually.
+Vercel builds the frontend with `pnpm run build`. The app fails clearly if production starts without PostgreSQL configured. Receipt images are processed only in temporary memory/disk for optional local OCR, then discarded; reviewed text and purchase records remain in PostgreSQL. Receipt photos are read in the visitor's browser, so scanning also works here; the server's own Tesseract is only an optional fallback.
 
 The Vercel Function is pinned to Singapore (`sin1`) to stay near the Neon database region. Static client files are served through Vercel's CDN.
 
@@ -56,7 +57,7 @@ The responsive website works in desktop, phone, and tablet browsers from the sam
 
 ## Before a public launch
 
-The core product flows are implemented and covered by automated checks, but this repository alone does not complete the business and operational work for a public service. Invitation delivery is manual (the owner shares a token); email verification, password recovery, and automated transactional email are not configured. Add deployment-specific secret management, backups and restore checks, monitoring, abuse controls, and a privacy/retention policy before opening registration to the public. OCR requires the optional local Tesseract binary; without it, users can still review receipt text and enter items manually. The recommendation and freshness logic is transparent rules-based guidance, not a trained model, and no savings are claimed beyond recorded data.
+The core product flows are implemented and covered by automated checks, but this repository alone does not complete the business and operational work for a public service. Invitation delivery is manual (the owner shares a token); email addresses are not verified. Password reset works once the email settings in `.env.example` are filled in; until then the page says it is not set up. New accounts are limited to 10 an hour from one connection, and reset emails to 3 an hour for one address. Add deployment-specific secret management, backups and restore checks, monitoring, abuse controls, and a privacy/retention policy before opening registration to the public. Receipts are read in the browser with Tesseract.js, which downloads its English data on first use. Every line is a draft to check, and a receipt can also be entered by hand. The recommendation and freshness logic is transparent rules-based guidance, not a trained model, and no savings are claimed beyond recorded data.
 
 ## Checks
 

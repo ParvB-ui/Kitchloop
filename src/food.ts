@@ -46,3 +46,11 @@ export async function fetchAllFoods(token: string): Promise<Food[]> {
     if (items.length < PAGE_SIZE) return [...foods.values()];
   }
 }
+
+/** Short freshness label for cards, with the colour it should use. */
+export function timeLeft(food: Food): { text: string; tone: 'today' | 'soon' | 'fresh' } {
+  if (food.useByPassed) return { text: 'Past its use-by date', tone: 'today' };
+  if (food.days < 0) return { text: 'Check it first', tone: 'today' };
+  if (food.days === 0) return { text: 'Use today', tone: 'today' };
+  return { text: `${food.days} day${food.days === 1 ? '' : 's'} left`, tone: food.days <= 4 ? 'soon' : 'fresh' };
+}

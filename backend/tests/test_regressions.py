@@ -32,7 +32,8 @@ class RegressionTests(unittest.TestCase):
         headers = self.new_household()
         for skipped in ("coriander", "Fresh Coriander"):
             names = self.recipes(headers, f"?exclude={skipped}")
-            self.assertEqual(set(names), {"Banana lassi", "Egg and greens toast"})
+            self.assertEqual(set(names), {r["name"] for r in main.RECIPES if "Coriander" not in r["ingredients"]})
+            self.assertIn("Banana lassi", names)
         self.assertNotIn("Egg and greens toast", self.recipes(headers, "?exclude=egg"))
         self.assertNotIn("Green chutney toast", self.recipes(headers, "?exclude=bread"))
 

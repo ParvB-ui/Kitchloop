@@ -39,7 +39,7 @@ class FreshnessTests(unittest.TestCase):
         result = score_item(item, [event])
         self.assertGreaterEqual(result["risk_score"], 0)
         self.assertLessEqual(result["risk_score"], 100)
-        self.assertIn("baseline", result["reason"])
+        self.assertIn("there is a lot left, and you threw some away recently", result["reason"].lower())
 
     def test_veg_nonveg_and_egg_types_are_supported(self):
         veg = FoodIn(name="Paneer", category="Dairy & eggs", subcategory="Dairy", dietary_type="veg", quantity=200)

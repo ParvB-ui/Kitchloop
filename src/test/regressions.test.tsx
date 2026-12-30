@@ -22,7 +22,7 @@ describe('reported bugs stay fixed',()=>{
  it('says when a use-by date has passed',()=>{
   const food=mapApiFood(apiFood(1,{days_remaining:-3,status:'use_by_passed'}));
   render(<InventoryWorkspace token="t" foods={[food]} onChange={()=>{}} onAdd={()=>{}}/>);
-  expect(screen.getByText('Use-by date passed')).toBeInTheDocument();
+  expect(screen.getByText('Past its use-by date')).toBeInTheDocument();
   expect(screen.queryByText('Fresh for now')).not.toBeInTheDocument();
  });
 
@@ -40,8 +40,8 @@ describe('reported bugs stay fixed',()=>{
   });
   vi.stubGlobal('fetch',fetchMock);
   render(<HouseholdSettings token="t" name="Home" onName={()=>{}} onJoined={onJoined}/>);
-  await user.type(screen.getByPlaceholderText('Invitation token'),'a-long-invitation-token');
-  await user.click(screen.getByRole('button',{name:'Accept invite'}));
+  await user.type(screen.getByLabelText('Invitation code'),'a-long-invitation-token');
+  await user.click(screen.getByRole('button',{name:'Join'}));
   await screen.findByText('You will lose access to 4 foods.');
   expect(onJoined).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button',{name:'Join and leave this food'}));

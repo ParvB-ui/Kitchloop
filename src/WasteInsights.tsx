@@ -1,13 +1,45 @@
 import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
-import { Activity, AlertCircle, Clock3, ShoppingBasket, TriangleAlert } from 'lucide-react';
-import { daysLeft } from './food';
+import { ArrowRight } from 'lucide-react';
 import { apiFetch, readJson } from './api';
-type RiskRow={item:{id:number;name:string;category:string;quantity:number;unit:string;freshness:{days_remaining:number;status:string}};risk_score:number;risk:string;reason:string;recommended_action:string};
-type Report={preliminary:boolean;recorded_events:number;wasted_value_inr:number;patterns:{title:string;detail:string;action:string;kind:string}[];note:string};
-export default function WasteInsights({token}:{token:string}){
- const [rows,setRows]=useState<RiskRow[]>([]);const [report,setReport]=useState<Report|null>(null);const [error,setError]=useState('');
- useEffect(()=>{let live=true;const headers={Authorization:`Bearer ${token}`};Promise.all([apiFetch('/api/intelligence/waste-risk',{headers}),apiFetch('/api/intelligence/household-report',{headers})]).then(async([a,b])=>{if(!a.ok||!b.ok)throw new Error('Kitchen patterns could not be loaded.');const [x,y]=await Promise.all([readJson(a),readJson(b)]);if(live){setRows(x.items);setReport(y);}}).catch(e=>live&&setError(e instanceof Error?e.message:'Kitchen patterns are unavailable.'));return()=>{live=false};},[token]);
- return <div className="module-stack">{error&&<div className="module-error"><AlertCircle size={16}/>{error}</div>}<div className="insight-callout"><div className="callout-icon"><Activity size={20}/></div><div><span className="eyebrow">THE WASTE YOU DIDN’T SEE</span><h2>{report?.preliminary?'Your household pattern is still taking shape.':'What may need a different plan'}</h2><p>{report?.note||'Loading recorded food outcomes…'}</p><span className="source-tag">{report?.recorded_events??0} recorded outcomes · {report?.preliminary?'preliminary':'based on household history'}</span></div></div><div className="risk-list"><div className="risk-list-head"><div><span className="eyebrow">CURRENT INVENTORY SIGNALS</span><h2>Items to keep an eye on</h2></div><span className="date-chip">Rule-based estimate</span></div>{rows.slice(0,8).map((r,i)=><article className="risk-row" key={r.item.id}><span className={`risk-number risk-${r.risk}`}>{String(i+1).padStart(2,'0')}</span><div className="risk-main"><b>{r.item.name}</b><small>{r.item.quantity} {r.item.unit} · {r.item.freshness.status==='use_by_passed'?'use-by date passed':daysLeft(r.item.freshness.days_remaining)}</small></div><div className="risk-reason"><span>{r.risk} risk · {r.risk_score}/100</span><small>{r.reason}</small></div><span className="risk-action">{r.recommended_action}</span></article>)}{!rows.length&&!error&&<div className="analytics-empty"><Clock3 size={17}/><p>No active food needs attention right now.</p></div>}</div><div className="insight-grid"><Insight title="Recorded waste value" value={`₹${(report?.wasted_value_inr||0).toLocaleString('en-IN')}`} desc="Based on prices and quantities recorded when food was marked wasted." icon={<TriangleAlert size={17}/>} tone="amber"/><Insight title="Repeat patterns" value={report?.patterns.length?`${report.patterns.length} found`:'Not enough history'} desc={report?.patterns[0]?.detail||'We need repeated records before describing a household pattern.'} icon={<Activity size={17}/>} tone="neutral"/><Insight title="Purchase check" value="Check what is on hand" desc="The shopping list checks current quantities and recent consumption before suggesting another purchase." icon={<ShoppingBasket size={17}/>} tone="green"/></div>{report?.patterns.map(p=><section className="panel pattern-card" key={p.title+p.detail}><span className="eyebrow">{p.kind.toUpperCase()}</span><h3>{p.title}</h3><p>{p.detail}</p><b>{p.action}</b></section>)}<div className="panel methodology"><h3>How the baseline works</h3><p>Risk uses estimated days remaining, quantity on hand and recent recorded waste. It is an explainable rule-based signal, not a trained prediction. It gets more household-specific only when there is enough recorded history.</p></div></div>;
+import FoodPhoto from './FoodPhoto';
+import TimeLeft from './TimeLeft';
+import { mapApiFood, type Food } from './food';
+
+type Risk = { food: Food; risk: string; reason: string };
+type FoodHistory = { name: string; subcategory: string; times_bought: number; wasted_percent: number };
+type Report = { foods: FoodHistory[]; preliminary: boolean; recorded_events: number; wasted_value_inr: number };
+const outcome = (percent: number) => percent === 0 ? 'All used' : percent === 100 ? 'All thrown away' : `${percent}% thrown away`;
+
+export default function WasteInsights({ token, onShop }: { token: string; onShop: () => void }) {
+  const [risks, setRisks] = useState<Risk[]>([]);
+  const [report, setReport] = useState<Report | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    const headers = { Authorization: `Bearer ${token}` };
+    Promise.all([apiFetch('/api/intelligence/waste-risk', { headers }), apiFetch('/api/intelligence/household-report', { headers })]).then(async ([first, second]) => {
+      if (!first.ok || !second.ok) throw new Error('Could not load your food history.');
+      const [risk, history] = await Promise.all([readJson(first), readJson(second)]);
+      if (!live) return;
+      setRisks(risk.items.map((row: any) => ({ food: mapApiFood(row.item), risk: row.risk, reason: row.reason })));
+      setReport(history);
+    }).catch(problem => { if (live) setError(problem instanceof Error ? problem.message : 'Could not load your food history.'); });
+    return () => { live = false; };
+  }, [token]);
+  if (error) return <p className="module-error" role="alert">{error}</p>;
+  if (!report) return <p className="blank" role="status">Loading your food history…</p>;
+  // One purchase could be a one-off, so only a repeat gets the headline.
+  const worst = report.foods.find(food => food.wasted_percent >= 25 && food.times_bought > 1);
+  const likely = risks.filter(row => row.risk !== 'low').slice(0, 4);
+  return <div className="insights">
+    {worst && <section className="waste-lead"><FoodPhoto name={worst.name} group={worst.subcategory}/><div><h2>{worst.wasted_percent}% of your {worst.name.toLowerCase()} was thrown away</h2><p>That is over {worst.times_bought} purchases. Buy a smaller amount, or pick a dish for it on the day you shop.</p><button onClick={onShop}>See how much to buy</button></div></section>}
+    {likely.length > 0 && <section><h2>Use these before they go</h2><ul className="likely">{likely.map(({ food, reason }) => <li key={food.id}><FoodPhoto name={food.name} group={food.subcategory}/><div><h3>{food.name}</h3><p>{reason}</p><TimeLeft food={food}/></div></li>)}</ul></section>}
+    <section><h2>What gets used and what doesn’t</h2>
+      {report.foods.length ? <><p className="chart-key"><span className="used">Used</span><span className="wasted">Thrown away</span></p>
+        <ul className="usage">{report.foods.map(food => <li key={food.name + food.subcategory}><FoodPhoto name={food.name} group={food.subcategory}/><b>{food.name}</b><span className="share" aria-hidden="true">{food.wasted_percent < 100 && <i className="used" style={{ flexGrow: 100 - food.wasted_percent }}/>}{food.wasted_percent > 0 && <i className="wasted" style={{ flexGrow: food.wasted_percent }}/>}</span><span>{outcome(food.wasted_percent)}</span></li>)}</ul></>
+        : <div className="blank"><p>Mark food as used or thrown away and this will show what to buy less of.</p><button className="text-button" onClick={onShop}>Go to your shopping list <ArrowRight size={18} aria-hidden="true"/></button></div>}
+      {report.wasted_value_inr > 0 && <p className="insight-note">The food you threw away cost ₹{report.wasted_value_inr.toLocaleString('en-IN')}, from the prices you entered.</p>}
+      {report.preliminary && report.foods.length > 0 && <p className="insight-note">This comes from only {report.recorded_events} {report.recorded_events === 1 ? 'record' : 'records'}, so treat it as an early guess.</p>}
+    </section>
+  </div>;
 }
-function Insight({title,value,desc,icon,tone}:{title:string;value:string;desc:string;icon:ReactNode;tone:string}){return <article className="panel insight-card"><span className={`insight-icon ${tone}`}>{icon}</span><span className="eyebrow">{title}</span><strong>{value}</strong><p>{desc}</p></article>}
