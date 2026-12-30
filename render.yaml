@@ -24,6 +24,20 @@ services:
           property: connectionString
       - key: UPLOAD_DIR
         value: /data/uploads
+      # Render puts Cloudflare in front of every service, and Cloudflare sets this header.
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      # Render asks for these when the Blueprint is created.
+      - key: APP_URL
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: MAIL_FROM
+        sync: false
 
 databases:
   - name: kitchloop-db

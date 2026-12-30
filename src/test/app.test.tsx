@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import App from '../App';
 import ReceiptDesk from '../ReceiptDesk';
+import WasteInsights from '../WasteInsights';
 import ShoppingAssistant from '../ShoppingAssistant';
 import { errorText } from '../api';
 import { daysLeft, localToday } from '../food';
@@ -34,9 +35,10 @@ describe('app shell',()=>{
  it('returns to the previous page on Back and only asks about signing out at the start',async()=>{
   stubApi();const user=userEvent.setup();render(<App/>);
   await user.click(await screen.findByRole('button',{name:'Recipes'}));
-  await user.click(pageButton('Household'));
+  await user.click(screen.getByRole('button',{name:'More'}));
+  await user.click(screen.getByRole('button',{name:'Household'}));
   await goBack();expect(pageButton('Recipes')).toHaveClass('active');
-  await goBack();expect(pageButton('Overview')).toHaveClass('active');
+  await goBack();expect(pageButton('Home')).toHaveClass('active');
   expect(screen.queryByText('Sign out before you leave?')).not.toBeInTheDocument();
   await goBack();expect(screen.getByText('Sign out before you leave?')).toBeInTheDocument();
   await user.keyboard('{Escape}');expect(screen.queryByText('Sign out before you leave?')).not.toBeInTheDocument();
@@ -48,13 +50,14 @@ describe('app shell',()=>{
   await screen.findByText(/Could not reach Kitchloop/);
   expect(sessionStorage.getItem('kitchloop-token')).toBe('token');
   online=true;await user.click(screen.getByRole('button',{name:'Try again'}));
-  await screen.findByText('Asha Rao');
+  await screen.findByRole('navigation');
+  await user.click(screen.getByRole('button',{name:'More'}));expect(screen.getByText('Asha Rao')).toBeInTheDocument();
  });
 
  it('returns to sign-in with an explanation when the session expires',async()=>{
   let expired=false;stubApi(()=>expired?reply({detail:'expired'},401):undefined);
   const user=userEvent.setup();render(<App/>);
-  await screen.findByText('Asha Rao');expired=true;
+  await screen.findByRole('navigation');expired=true;
   await user.click(pageButton('Recipes'));
   await screen.findByText('Your session has expired. Please sign in again.');
   expect(sessionStorage.getItem('kitchloop-token')).toBeNull();
@@ -124,5 +127,87 @@ describe('food helpers',()=>{
  it('turns every API error shape into a sentence',()=>{
   expect(errorText([{loc:['body','unit'],msg:'Too long'}],'x')).toBe('unit: Too long');
   expect(errorText({message:'Hello'},'x')).toBe('Hello');expect(errorText(undefined,'x')).toBe('x');
+ });
+});
+
+describe('home and buying advice',()=>{
+ const food=(id:number,name:string,subcategory:string,days_remaining:number,status='fresh')=>({id,name,category:'Produce',subcategory,dietary_type:'veg',quantity:2,unit:'pieces',location:'Fridge · shelf',price_inr:0,freshness_days:6,freshness:{days_remaining,status}});
+ const recipe=(name:string,ingredients:string[],missing:string[])=>({name,time_minutes:12,meal:'Dinner',dietary_type:'veg',ingredients,instructions:['Cook it.'],available:ingredients.filter(x=>!missing.includes(x)),missing,uses_first:[],match_percent:50,why:''});
+ const milk={name:'Milk',category:'Dairy & eggs',subcategory:'Dairy',dietary_type:'veg',location:'Fridge',unit:'L',typical_quantity:1,suggested_quantity:1,on_hand:0,times_finished:3,kind:'usual',reason:'You finish 1 L in about 4 days.',last_bought:'2026-12-01'};
+
+ it('leads with a dish that needs no shopping and counts only food still in date',async()=>{
+  stubApi(url=>url.startsWith('/api/inventory')?reply({items:[food(1,'Tomatoes','Vegetables',0,'check_now'),food(2,'Yoghurt','Dairy',-2,'use_by_passed'),food(3,'Apples','Fruit',5)]}):url.startsWith('/api/recipes')?reply({recipes:[recipe('Pasta',['Pasta','Tomatoes'],['Pasta']),recipe('Tomato salad',['Tomatoes'],[])]}):undefined);
+  const user=userEvent.setup();render(<App/>);
+  expect(await screen.findByRole('heading',{name:'1 food to use today'})).toBeInTheDocument();
+  expect(await within(await screen.findByRole('region',{name:'Cook this next'})).findByRole('heading',{name:'Tomato salad'})).toBeInTheDocument();
+  // Food past its use-by date is never offered as something to finish.
+  expect(screen.getByText('Past its use-by date')).toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:'Mark Yoghurt as used up'})).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button',{name:'See the recipe'}));
+  expect(await screen.findByRole('dialog',{name:'Tomato salad'})).toBeInTheDocument();
+ });
+
+ it('finds food from the header search',async()=>{
+  stubApi(url=>url.startsWith('/api/inventory')?reply({items:[food(1,'Tomatoes','Vegetables',2),food(3,'Apples','Fruit',5)]}):undefined);
+  const user=userEvent.setup();render(<App/>);
+  await user.type(await screen.findByRole('searchbox',{name:'Search your food or a recipe'}),'appl{Enter}');
+  expect(await screen.findByRole('textbox',{name:'Find food'})).toHaveValue('appl');
+  expect(screen.getByText('1 item')).toBeInTheDocument();
+ });
+
+ it('adds a usual purchase to the kitchen in one tap',async()=>{
+  const mock=stubApi((url,init)=>url==='/api/inventory'&&init?.method==='POST'?reply(food(9,'Milk','Dairy',4),201):url.startsWith('/api/inventory')?reply({items:[food(3,'Apples','Fruit',5)]}):url.endsWith('/buying-advice')?reply({items:[milk]}):undefined);
+  const user=userEvent.setup();render(<App/>);
+  await user.click(await screen.findByRole('button',{name:'Add 1 L of Milk to your kitchen'}));
+  await screen.findByText('1 L of Milk added to your kitchen.');
+  expect(JSON.parse(mock.mock.calls.find(([url,init])=>url==='/api/inventory'&&init?.method==='POST')![1]!.body as string)).toMatchObject({name:'Milk',quantity:1,unit:'L',subcategory:'Dairy'});
+ });
+
+ it('puts the suggested amount on the shopping list',async()=>{
+  const oranges={...milk,name:'Oranges',subcategory:'Fruit',unit:'pieces',typical_quantity:8,suggested_quantity:4,kind:'less',reason:'You threw away about half of the last 3 you bought.'};
+  const mock=stubApi((url,init)=>url.endsWith('/buying-advice')?reply({items:[oranges,{...milk,kind:'skip',suggested_quantity:0}]}):url==='/api/shopping-list'&&init?.method==='POST'?reply({item:{id:5,name:'Oranges',quantity:4,unit:'pieces',checked:false}},201):undefined);
+  const user=userEvent.setup();render(<ShoppingAssistant token="t" onInventoryChange={()=>{}} onNotice={()=>{}}/>);
+  expect(await screen.findByText('Skip for now')).toBeInTheDocument();
+  await user.click(screen.getByRole('button',{name:'Add 4 pieces of Oranges to your list'}));
+  expect(await screen.findByText('On your list')).toBeInTheDocument();
+  expect(JSON.parse(mock.mock.calls.find(([,init])=>init?.method==='POST')![1]!.body as string)).toMatchObject({name:'Oranges',quantity:4,unit:'pieces'});
+ });
+});
+
+describe('running low',()=>{
+ const tomatoes={name:'Tomatoes',category:'Produce',subcategory:'Vegetables',unit:'pieces',certain:false,every_days:3,suggested_quantity:12,reason:'You buy it about every 3 days. Last time was 2 days ago.',on_list:false};
+ const setup=()=>{
+  const mock=stubApi((url,init)=>url.endsWith('/still-have')?reply({name:'Tomatoes'},201):url.endsWith('/running-low')?reply({items:[tomatoes]}):url==='/api/shopping-list'&&init?.method==='POST'?reply({item:{id:5,name:'Tomatoes',quantity:12,unit:'pieces',checked:false},purchase_warning:{duplicate:false}},201):undefined);
+  render(<ShoppingAssistant token="t" onInventoryChange={()=>{}} onNotice={()=>{}}/>);return mock;
+ };
+
+ it('adds the usual amount to the list',async()=>{
+  const mock=setup();const user=userEvent.setup();
+  await user.click(await screen.findByRole('button',{name:'Add 12 pieces of Tomatoes to your list'}));
+  expect(await screen.findByText('On your list')).toBeInTheDocument();
+  expect(JSON.parse(mock.mock.calls.find(([,init])=>init?.method==='POST')![1]!.body as string)).toEqual({name:'Tomatoes',quantity:12,unit:'pieces'});
+ });
+
+ it('stops asking when there is still some at home',async()=>{
+  const mock=setup();const user=userEvent.setup();
+  await user.click(await screen.findByRole('button',{name:'Still have some Tomatoes'}));
+  await waitFor(()=>expect(screen.queryByText('Running low?')).not.toBeInTheDocument());
+  expect(mock.mock.calls.some(([url])=>url.endsWith('/still-have'))).toBe(true);
+ });
+});
+
+describe('waste insights',()=>{
+ const show=(foods:object[])=>{stubApi(url=>url.endsWith('/waste-risk')?reply({items:[]}):url.endsWith('/household-report')?reply({foods,preliminary:false,recorded_events:20,wasted_value_inr:0}):undefined);render(<WasteInsights token="t" onShop={()=>{}}/>);};
+
+ it('leads with the food that is wasted most often',async()=>{
+  show([{name:'Curd',subcategory:'Dairy',times_bought:1,wasted_percent:100},{name:'Spinach',subcategory:'Vegetables',times_bought:3,wasted_percent:50}]);
+  expect(await screen.findByRole('heading',{name:'50% of your spinach was thrown away'})).toBeInTheDocument();
+  expect(screen.getByText('All thrown away')).toBeInTheDocument();
+ });
+
+ it('does not blame anyone when food gets used',async()=>{
+  show([{name:'Milk',subcategory:'Dairy',times_bought:4,wasted_percent:0}]);
+  expect(await screen.findByText('All used')).toBeInTheDocument();
+  expect(screen.queryByText(/was thrown away/)).not.toBeInTheDocument();
  });
 });

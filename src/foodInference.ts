@@ -27,7 +27,8 @@ const rules: Array<{ terms: string[]; category: string; subcategory: string; die
   { terms: ['coriander powder','turmeric','cumin','chilli powder','chili powder','masala','spice','spices','peppercorn','cinnamon'], category: 'Pantry', subcategory: 'Spices', diet: 'veg', location: 'Pantry' },
   { terms: ['coriander','mint','parsley','basil','herb'], category: 'Produce', subcategory: 'Herbs', diet: 'veg', location: 'Fridge', unit: 'bunch' },
   { terms: ['banana','apple','mango','orange','grape','grapes','fruit','pear','berries','lemon'], category: 'Produce', subcategory: 'Fruit', diet: 'veg', location: 'Fridge' },
-  { terms: ['spinach','tomato','tomatoes','potato','potatoes','onion','carrot','broccoli','cabbage','pepper','cucumber','vegetable','garlic','ginger'], category: 'Produce', subcategory: 'Vegetables', diet: 'veg', location: 'Fridge' },
+  { terms: ['frozen peas','frozen vegetables'], category: 'Bakery & frozen', subcategory: 'Frozen vegetables', diet: 'veg', location: 'Freezer' },
+  { terms: ['spinach','tomato','tomatoes','potato','potatoes','onion','carrot','broccoli','cabbage','pepper','cucumber','vegetable','garlic','ginger','peas'], category: 'Produce', subcategory: 'Vegetables', diet: 'veg', location: 'Fridge' },
   { terms: ['rice','flour','atta','oats','wheat','quinoa','pasta'], category: 'Pantry', subcategory: 'Rice & grains', diet: 'veg', location: 'Pantry', unit: 'kg' },
   { terms: ['dal','lentil','lentils','chickpea','chickpeas','beans','pulses'], category: 'Pantry', subcategory: 'Pulses & lentils', diet: 'veg', location: 'Pantry', unit: 'kg' },
   { terms: ['bread','bun','loaf','bakery','toast'], category: 'Bakery & frozen', subcategory: 'Bakery', diet: 'veg', location: 'Counter' },
@@ -45,6 +46,35 @@ function singular(word: string): string {
 /** Compare food names without caring about case, punctuation, or plurals. Mirrors ingredient_key in the API. */
 export function ingredientKey(name: string): string {
   return (name.toLowerCase().match(/[\p{L}\p{N}\p{M}_]+/gu) ?? []).map(singular).join(' ');
+}
+
+/** Different names for a food that cook the same way. Keep in step with COOKS_AS in the API. */
+const cooksAs: Record<string, string[]> = {
+  'milk': ['whole milk', 'toned milk', 'skimmed milk', 'semi skimmed milk', 'full cream milk', 'fresh milk'],
+  'curd': ['yogurt', 'yoghurt', 'plain yogurt', 'natural yogurt', 'greek yogurt', 'dahi'],
+  'onion': ['red onion', 'white onion', 'brown onion', 'yellow onion'],
+  'potato': ['baby potato', 'new potato'],
+  'tomato': ['cherry tomato', 'plum tomato', 'vine tomato'],
+  'spinach': ['baby spinach', 'palak'],
+  'coriander': ['cilantro', 'fresh coriander', 'coriander leaves', 'coriander leaf'],
+  'pea': ['green pea', 'frozen pea', 'garden pea'],
+  'bread': ['sourdough bread', 'sourdough', 'white bread', 'brown bread', 'wholemeal bread', 'whole wheat bread', 'sliced bread'],
+  'rice': ['basmati rice', 'white rice', 'long grain rice', 'jasmine rice'],
+  'flour': ['plain flour', 'all purpose flour', 'wheat flour', 'maida'],
+  'oat': ['rolled oat', 'porridge oat'],
+  'cheese': ['cheddar', 'cheddar cheese', 'mozzarella'],
+  'pasta': ['spaghetti', 'penne', 'fusilli'],
+  'chicken breast': ['chicken', 'chicken breast fillet', 'boneless chicken'],
+  'fish': ['salmon', 'salmon fillet', 'fish fillet', 'cod', 'cod fillet', 'white fish'],
+  'chickpea': ['canned chickpea', 'cooked chickpea', 'tinned chickpea'],
+  'egg': ['free range egg'],
+};
+const cookingNames = new Map(Object.entries(cooksAs).flatMap(([food, others]) => others.map(other => [other, food] as const)));
+
+/** Whether a food in the kitchen will do for this ingredient: "Milk" is fine for "Whole milk". */
+export function cookingKey(name: string): string {
+  const key = ingredientKey(name);
+  return cookingNames.get(key) ?? key;
 }
 
 export function inferFoodDetails(name: string): FoodDetails {

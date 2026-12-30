@@ -1,16 +1,56 @@
 import { useEffect, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Activity, AlertCircle, Leaf, ShoppingBasket } from 'lucide-react';
 import { apiFetch, readJson } from './api';
 
-type Overview={foods_purchased:number;foods_consumed:number;foods_wasted:number;inventory_count:number;inventory_value_inr:number;purchased_quantity:number;purchase_spend_inr:number;consumed_quantity:number;wasted_quantity:number;waste_percentage:number|null;recorded_waste_value_inr:number;avoided_purchase_count:number;recorded_avoided_purchase_value_inr:number;events_recorded:number};
-type Trend={months:{month:string;consumed_events:number;waste_events:number;wasted_value_inr:number}[];waste_by_category:{category:string;recorded_waste_value_inr:number}[];average_days_to_outcome:number|null;events_recorded:number;preliminary:boolean};
-export default function ImpactAnalytics({token}:{token:string}){
- const [days,setDays]=useState(90);const [overview,setOverview]=useState<Overview|null>(null);const [trend,setTrend]=useState<Trend|null>(null);const [error,setError]=useState('');const [attempt,setAttempt]=useState(0);
- useEffect(()=>{let live=true;const headers={Authorization:`Bearer ${token}`};Promise.all([apiFetch(`/api/analytics/overview?days=${days}`,{headers}),apiFetch(`/api/analytics/waste-trends?days=${Math.max(days,30)}`,{headers})]).then(async([a,b])=>{if(!a.ok||!b.ok)throw new Error('Analytics could not be loaded.');const [x,y]=await Promise.all([readJson(a),readJson(b)]);if(live){setOverview(x);setTrend(y);setError('');}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'Analytics are unavailable.');});return()=>{live=false};},[token,days,attempt]);
- if(error)return <div className="panel analytics-error"><AlertCircle size={17}/>{error} <button className="text-button" onClick={()=>{setError('');setAttempt(v=>v+1)}}>Try again</button></div>;
- if(!overview||!trend)return <div className="panel analytics-loading" role="status">Loading your kitchen history…</div>;
- const months=trend.months.map(m=>({...m,label:new Date(`${m.month}-02`).toLocaleDateString(undefined,{month:'short',year:'2-digit'})}));
- return <div className="analytics-module"><div className="analytics-range"><span>History from recorded purchases and food outcomes</span><select value={days} onChange={e=>setDays(Number(e.target.value))} aria-label="Analytics date range"><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option><option value={180}>Last 6 months</option><option value={365}>Last 12 months</option></select></div>{trend.preliminary&&<div className="attention-banner"><AlertCircle size={16}/><span>This is an early picture from {trend.events_recorded} recorded outcomes. Patterns become more meaningful as you log over time.</span></div>}<div className="impact-note"><Leaf size={16}/><span>Recorded waste value uses the purchase price logged on each item. Avoided purchase value is based on the last unit price you recorded and is an estimate, not verified savings.</span></div><div className="analytics-metrics"><Metric label="Foods purchased" value={`${overview.foods_purchased}`} note={`₹${overview.purchase_spend_inr.toLocaleString('en-IN')} recorded spend`}/><Metric label="Foods used" value={`${overview.foods_consumed}`} note="Items with some or all used"/><Metric label="Foods wasted" value={`${overview.foods_wasted}`} note={`₹${overview.recorded_waste_value_inr.toLocaleString('en-IN')} recorded waste value`}/><Metric label="Average waste share" value={overview.waste_percentage===null?'—':`${overview.waste_percentage}%`} note="Wasted part of each food, averaged"/></div><div className="analytics-grid"><section className="panel chart-panel"><div className="section-heading"><div><span className="eyebrow">MONTH BY MONTH</span><h2>Recorded outcomes</h2></div><span className="date-chip">Event counts</span></div><div className="chart-area"><ResponsiveContainer width="100%" height="100%"><BarChart data={months} margin={{top:8,right:10,left:-16,bottom:0}}><CartesianGrid stroke="var(--line)" vertical={false}/><XAxis dataKey="label" tick={{fill:'#878d82',fontSize:10}} axisLine={false} tickLine={false}/><YAxis allowDecimals={false} tick={{fill:'#a0a49b',fontSize:9}} axisLine={false} tickLine={false}/><Tooltip cursor={{fill:'var(--line)',opacity:.45}} contentStyle={{background:'var(--paper)',color:'var(--ink)',border:'1px solid var(--line)',borderRadius:4,fontSize:11}}/><Bar dataKey="consumed_events" name="Finished" fill="#788f6b" radius={[3,3,0,0]}/><Bar dataKey="waste_events" name="Wasted" fill="#c99459" radius={[3,3,0,0]}/></BarChart></ResponsiveContainer></div></section><section className="panel category-panel"><div className="section-heading"><div><span className="eyebrow">WHERE WASTE VALUE ADDS UP</span><h2>By food group</h2></div></div>{trend.waste_by_category.length?trend.waste_by_category.map((row,i)=><div className="category-bar-row" key={row.category}><span>{row.category}</span><div><i style={{width:`${Math.max(4,row.recorded_waste_value_inr/Math.max(...trend.waste_by_category.map(x=>x.recorded_waste_value_inr),1)*100)}%`,background:['#829477','#c99459','#9d9b78','#bd8271'][i%4]}}/></div><b>₹{row.recorded_waste_value_inr.toLocaleString('en-IN')}</b></div>):<div className="analytics-empty"><Activity size={18}/><p>No food waste has been recorded for this period.</p></div>}</section></div><div className="analytics-footnotes"><span><ShoppingBasket size={14}/> {overview.avoided_purchase_count} purchases marked as avoided · estimated value ₹{overview.recorded_avoided_purchase_value_inr.toLocaleString('en-IN')}</span><span>Average time from purchase to outcome: {trend.average_days_to_outcome===null?'not enough records':`${trend.average_days_to_outcome} days`}</span></div></div>;
+type Overview = { foods_purchased: number; foods_consumed: number; foods_wasted: number; purchase_spend_inr: number; waste_percentage: number | null; recorded_waste_value_inr: number; avoided_purchase_count: number; recorded_avoided_purchase_value_inr: number };
+type Counts = { consumed_events: number; waste_events: number };
+type Trend = { months: (Counts & { month: string })[]; weeks: (Counts & { start: string })[]; waste_by_category: { category: string; recorded_waste_value_inr: number }[]; average_days_to_outcome: number | null; events_recorded: number; preliminary: boolean };
+const rupees = (value: number) => `₹${value.toLocaleString('en-IN')}`;
+const foods = (count: number) => `${count} ${count === 1 ? 'food' : 'foods'}`;
+
+export default function ImpactAnalytics({ token }: { token: string }) {
+  const [days, setDays] = useState(30);
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [trend, setTrend] = useState<Trend | null>(null);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const headers = { Authorization: `Bearer ${token}` };
+    Promise.all([apiFetch(`/api/analytics/overview?days=${days}`, { headers }), apiFetch(`/api/analytics/waste-trends?days=${days}`, { headers })]).then(async ([first, second]) => {
+      if (!first.ok || !second.ok) throw new Error('Could not load your history.');
+      const [totals, history] = await Promise.all([readJson(first), readJson(second)]);
+      if (live) { setOverview(totals); setTrend(history); setError(''); }
+    }).catch(problem => { if (live) setError(problem instanceof Error ? problem.message : 'Could not load your history.'); });
+    return () => { live = false; };
+  }, [token, days, attempt]);
+  if (error) return <p className="module-error" role="alert">{error} <button className="text-button" onClick={() => { setError(''); setAttempt(count => count + 1); }}>Try again</button></p>;
+  if (!overview || !trend) return <p className="blank" role="status">Loading your history…</p>;
+
+  const byWeek = days <= 90;
+  const bars = byWeek
+    ? trend.weeks.map(week => ({ ...week, label: new Date(`${week.start}T00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) }))
+    : trend.months.map(month => ({ ...month, label: new Date(`${month.month}-02T00:00`).toLocaleDateString(undefined, { month: 'short', year: '2-digit' }) }));
+  const costs = trend.waste_by_category.filter(row => row.recorded_waste_value_inr > 0);
+  // Prices are optional, so money appears only when some was entered.
+  const facts = [
+    trend.average_days_to_outcome !== null && ['Days from buying to finishing', `${trend.average_days_to_outcome}`],
+    overview.waste_percentage !== null && ['Average share of a food thrown away', `${overview.waste_percentage}%`],
+    overview.purchase_spend_inr > 0 && [`Spent on ${foods(overview.foods_purchased)}`, rupees(overview.purchase_spend_inr)],
+    overview.recorded_waste_value_inr > 0 && ['Cost of what was thrown away', rupees(overview.recorded_waste_value_inr)],
+    overview.avoided_purchase_count > 0 && ['Purchases you skipped', `${overview.avoided_purchase_count}`],
+    overview.recorded_avoided_purchase_value_inr > 0 && ['Estimated cost of skipped purchases', rupees(overview.recorded_avoided_purchase_value_inr)],
+  ].filter(fact => fact !== false);
+  return <div className="impact">
+    <div className="impact-lead"><h2>{trend.events_recorded ? `You used ${foods(overview.foods_consumed)} and threw away ${overview.foods_wasted}` : 'Nothing recorded in this time'}</h2>
+      <select value={days} onChange={event => setDays(Number(event.target.value))} aria-label="Time shown"><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option><option value={180}>Last 6 months</option><option value={365}>Last 12 months</option></select></div>
+    {!trend.events_recorded ? <p className="blank">Mark food as used or thrown away and your history will build up here.</p> : <div className="impact-body">
+      <section><p className="chart-key"><span className="used">Used</span><span className="wasted">Thrown away</span><span>{byWeek ? 'Each bar is a week' : 'Each bar is a month'}</span></p>
+        <div className="chart-area" aria-hidden="true"><ResponsiveContainer width="100%" height="100%"><BarChart data={bars} margin={{ top: 8, right: 0, left: -28, bottom: 0 }}><CartesianGrid stroke="var(--line)" vertical={false}/><XAxis dataKey="label" tick={{ fill: 'var(--muted)', fontSize: 15 }} axisLine={false} tickLine={false} tickMargin={8} minTickGap={16}/><YAxis allowDecimals={false} tick={{ fill: 'var(--muted)', fontSize: 15 }} axisLine={false} tickLine={false}/><Tooltip cursor={{ fill: 'var(--tile)' }} contentStyle={{ background: 'var(--paper)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: 10, fontSize: 15 }} itemStyle={{ color: 'var(--ink)' }}/><Bar dataKey="consumed_events" name="Used" stackId="all" isAnimationActive={false} fill="var(--used)" stroke="var(--paper)" strokeWidth={2} maxBarSize={56}/><Bar dataKey="waste_events" name="Thrown away" stackId="all" isAnimationActive={false} fill="var(--wasted)" stroke="var(--paper)" strokeWidth={2} radius={[4, 4, 0, 0]} maxBarSize={56}/></BarChart></ResponsiveContainer></div>
+        <details><summary>See the numbers</summary><table><thead><tr><th scope="col">{byWeek ? 'Week from' : 'Month'}</th><th scope="col">Used</th><th scope="col">Thrown away</th></tr></thead><tbody>{bars.map(bar => <tr key={bar.label}><th scope="row">{bar.label}</th><td>{bar.consumed_events}</td><td>{bar.waste_events}</td></tr>)}</tbody></table></details></section>
+      <section><dl>{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        {costs.length > 0 && <><h3>What the waste cost</h3><dl>{costs.map(row => <div key={row.category}><dt>{row.category}</dt><dd>{rupees(row.recorded_waste_value_inr)}</dd></div>)}</dl></>}
+        {trend.preliminary && <p className="insight-note">This comes from only {trend.events_recorded} {trend.events_recorded === 1 ? 'record' : 'records'}, so treat it as an early guess.</p>}</section>
+    </div>}
+  </div>;
 }
-function Metric({label,value,note}:{label:string;value:string;note:string}){return <article className="metric"><span>{label}</span><strong>{value}</strong><small>{note}</small></article>}
